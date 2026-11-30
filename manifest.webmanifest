@@ -1,0 +1,11 @@
+{
+  "name": "Impostor – The Word Game",
+  "short_name": "Impostor",
+  "description": "Pass-the-phone word game. Find the player who doesn't know the word.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#2338E8",
+  "theme_color": "#2338E8",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
