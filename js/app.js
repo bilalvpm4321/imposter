@@ -35,26 +35,41 @@
     write(data) { try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* storage unavailable */ } }
   };
 
+  const TURN_OPTIONS = [0, 10, 15, 20, 30];
+
   const saved = storage.read();
   const allCategories = Object.keys(WORDS);
   const settings = {
-    players: 5, impostors: 1, minutes: 3, hint: true, names: [], cats: allCategories,
+    players: 5, impostors: 1, minutes: 3, hint: true,
+    darkMode: false, turnTime: 0, oneTimeReveal: false,
+    names: [], cats: allCategories,
     ...saved.settings
   };
   settings.cats = settings.cats.filter(c => WORDS[c]);
   if (!settings.cats.length) settings.cats = allCategories;
+  if (!TURN_OPTIONS.includes(settings.turnTime)) settings.turnTime = 0;
   const seen = new Set(saved.seen || []);
 
   const persist = () => storage.write({ settings, seen: [...seen].slice(-400) });
   const playerName = i => (settings.names[i] || '').trim() || `Player ${i + 1}`;
   const wordCount = () => settings.cats.reduce((sum, c) => sum + WORDS[c].length, 0);
 
+  function applyTheme() {
+    document.documentElement.dataset.theme = settings.darkMode ? 'dark' : 'light';
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = settings.darkMode ? '#11173b' : '#2338E8';
+  }
+  applyTheme();
+
   /* ---------- Game state ---------- */
 
   let game = null;
   let timerId = null;
+  let settingsOpen = false;
+  let autoPassTimer = null;
 
   function newGame() {
+    clearTimeout(autoPassTimer);
     const pool = settings.cats.flatMap(cat => WORDS[cat].map(word => ({ word, cat })));
     let fresh = pool.filter(item => !seen.has(item.word));
     if (!fresh.length) { seen.clear(); fresh = pool; }
@@ -68,6 +83,9 @@
       imposters: new Set(ids.slice(0, settings.impostors)),
       index: 0,
       starter: rand(settings.players),
+      revealedOnce: false,
+      turnOffset: 0,
+      turnEndAt: 0,
       endAt: 0, total: 0, buzzed: false
     };
   }
@@ -90,8 +108,47 @@
       </div>
     </div>`;
 
+  const gearIcon = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+    </svg>`;
+
+  function renderSettingsModal() {
+    if (!settingsOpen) return '';
+    const turnPills = TURN_OPTIONS.map(secs =>
+      `<button class="pill" data-action="turn-time" data-secs="${secs}" aria-pressed="${settings.turnTime === secs}">${secs === 0 ? 'Off' : `${secs}s`}</button>`
+    ).join('');
+
+    return `
+      <div class="modal-backdrop" data-action="close-settings">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onclick="event.stopPropagation()">
+          <div class="modal-head">
+            <h2 id="settings-title">Settings</h2>
+            <button class="modal-close" data-action="close-settings" aria-label="Close settings">✕</button>
+          </div>
+          <div class="modal-body">
+            <div class="row">
+              <div><strong>Dark mode</strong><small>Switch between light and dark theme</small></div>
+              <button class="switch" role="switch" data-action="toggle-dark" aria-checked="${settings.darkMode}" aria-label="Dark mode"></button>
+            </div>
+            <div class="row row-col">
+              <div><strong>Per-player turn timer</strong><small>Time limit for each player to give their hint</small></div>
+              <div class="pills" role="group" aria-label="Per-player turn timer">${turnPills}</div>
+            </div>
+            <div class="row">
+              <div><strong>One-time word reveal</strong><small>Card can only be opened once, then auto-passes to the next player</small></div>
+              <button class="switch" role="switch" data-action="toggle-onetime" aria-checked="${settings.oneTimeReveal}" aria-label="One-time word reveal"></button>
+            </div>
+          </div>
+          <button class="btn primary" data-action="close-settings">Done</button>
+        </div>
+      </div>`;
+  }
+
   function setupScreen() {
     clearInterval(timerId);
+    clearTimeout(autoPassTimer);
     settings.impostors = Math.min(settings.impostors, maxImpostors(settings.players));
 
     const nameInputs = Array.from({ length: settings.players }, (_, i) =>
@@ -107,7 +164,13 @@
 
     render(`
       <header class="hero">
-        <h1>Impostor</h1>
+        <div class="hero-top">
+          <h1>Impostor</h1>
+          <button class="settings-btn" data-action="open-settings" aria-label="Open settings">
+            ${gearIcon}
+            <span>Settings</span>
+          </button>
+        </div>
         <p>Everyone gets the same secret word except one. Give hints and find the bluffer.</p>
       </header>
       <div class="sheet">
@@ -133,6 +196,7 @@
         <button class="btn primary" data-action="start" ${settings.cats.length ? '' : 'disabled'}>Start game</button>
         ${settings.cats.length ? '' : '<small>Pick at least one category</small>'}
       </footer>
+      ${renderSettingsModal()}
     `, 'setup');
   }
 
@@ -150,6 +214,8 @@
     </svg>`;
 
   function passScreen() {
+    clearTimeout(autoPassTimer);
+    game.revealedOnce = false;
     const i = game.index;
     const last = i === settings.players - 1;
     const isImpostor = game.imposters.has(i);
@@ -158,6 +224,14 @@
       ? `<small>You are the</small><strong>Impostor</strong><em>${settings.hint ? `Hint: ${esc(game.cat)}` : 'No hint. Blend in.'}</em>`
       : `<small>The secret word is</small><strong>${esc(game.word)}</strong><em>Category: ${esc(game.cat)}</em>`;
 
+    const lede = settings.oneTimeReveal
+      ? 'Hold once to see your role. Letting go locks the card and passes to the next player.'
+      : 'Hold the card to see your role. Let go before passing the phone on.';
+
+    const nextLabel = settings.oneTimeReveal
+      ? 'Auto-passes after reveal'
+      : (last ? 'Who goes first?' : 'Hide and pass on');
+
     render(`
       <div class="play">
         <div class="top-bar">
@@ -165,12 +239,12 @@
           <button class="link" data-action="quit">End game</button>
         </div>
         <h2 class="who">${esc(playerName(i))}</h2>
-        <p class="lede">Hold the card to see your role. Let go before passing the phone on.</p>
+        <p class="lede">${lede}</p>
         <div class="reveal ${isImpostor ? 'is-impostor' : 'is-crew'}" role="button" tabindex="0" aria-label="Hold to reveal your role">
           <div class="face">${face}</div>
           <div class="cover">${handIcon}<span>Hold to reveal</span></div>
         </div>
-        <button class="btn light" data-action="next" disabled>${last ? 'Who goes first?' : 'Hide and pass on'}</button>
+        <button class="btn light" data-action="next" disabled>${nextLabel}</button>
       </div>
     `, 'pass');
   }
@@ -234,10 +308,31 @@
     setTimeout(spin, 100);
   }
 
+  function currentSpeaker() {
+    return (game.starter + game.turnOffset) % settings.players;
+  }
+
+  function advanceTurn() {
+    game.turnOffset += 1;
+    game.turnEndAt = Date.now() + settings.turnTime * 1000;
+    const speakerEl = document.getElementById('speaker-name');
+    if (speakerEl) speakerEl.textContent = playerName(currentSpeaker());
+  }
+
   function discussScreen() {
     game.total = settings.minutes * 60;
     game.endAt = Date.now() + game.total * 1000;
     game.buzzed = false;
+    game.turnOffset = 0;
+    game.turnEndAt = settings.turnTime ? Date.now() + settings.turnTime * 1000 : 0;
+
+    const hasTurnTimer = settings.turnTime > 0;
+    const headline = hasTurnTimer
+      ? `<h2 class="who" id="speaker-name">${esc(playerName(currentSpeaker()))}</h2>`
+      : `<h2 class="who">${esc(playerName(game.starter))} starts</h2>`;
+    const lede = hasTurnTimer
+      ? `Give your hint within ${settings.turnTime}s, then pass the turn.`
+      : 'Go around the circle. Each player says one hint about the word. Then vote.';
 
     render(`
       <div class="play">
@@ -245,8 +340,8 @@
           <p class="progress">Discussion</p>
           <button class="link" data-action="quit">End game</button>
         </div>
-        <h2 class="who">${esc(playerName(game.starter))} starts</h2>
-        <p class="lede">Go around the circle. Each player says one hint about the word. Then vote.</p>
+        ${headline}
+        <p class="lede">${lede}</p>
         <div class="timer" id="timer">
           <svg viewBox="0 0 240 240" aria-hidden="true">
             <circle class="track" cx="120" cy="120" r="100"/>
@@ -254,8 +349,10 @@
           </svg>
           <output id="time" role="timer"></output>
         </div>
+        ${hasTurnTimer ? '<p class="total-time" id="total-time"></p>' : ''}
         <div class="stack">
-          <button class="btn light" data-action="reveal">Reveal impostor</button>
+          ${hasTurnTimer ? '<button class="btn light" data-action="next-turn">Next player →</button>' : ''}
+          <button class="btn ${hasTurnTimer ? 'ghost' : 'light'}" data-action="reveal">Reveal impostor</button>
           <button class="btn ghost" data-action="add-minute">Add 1 minute</button>
         </div>
       </div>
@@ -270,8 +367,21 @@
     const time = document.getElementById('time');
     if (!time) return clearInterval(timerId);
 
-    time.textContent = fmtTime(remaining);
-    document.getElementById('bar').style.strokeDashoffset = RING * (1 - remaining / game.total);
+    if (settings.turnTime > 0) {
+      let turnRemaining = Math.max(0, Math.ceil((game.turnEndAt - Date.now()) / 1000));
+      if (turnRemaining === 0 && remaining > 0) {
+        navigator.vibrate?.([120]);
+        advanceTurn();
+        turnRemaining = settings.turnTime;
+      }
+      time.textContent = `${turnRemaining}s`;
+      document.getElementById('bar').style.strokeDashoffset = RING * (1 - turnRemaining / settings.turnTime);
+      const totalEl = document.getElementById('total-time');
+      if (totalEl) totalEl.textContent = `Total discussion: ${fmtTime(remaining)}`;
+    } else {
+      time.textContent = fmtTime(remaining);
+      document.getElementById('bar').style.strokeDashoffset = RING * (1 - remaining / game.total);
+    }
 
     const done = remaining === 0;
     document.getElementById('timer').classList.toggle('done', done);
@@ -308,14 +418,28 @@
   function setRevealed(on) {
     const card = app.querySelector('.reveal');
     if (!card) return;
-    card.classList.toggle('revealed', on);
-    if (on) app.querySelector('[data-action="next"]')?.removeAttribute('disabled');
+    if (on) {
+      if (settings.oneTimeReveal && card.dataset.locked === 'true') return;
+      card.classList.add('revealed');
+      if (game) game.revealedOnce = true;
+      if (!settings.oneTimeReveal) app.querySelector('[data-action="next"]')?.removeAttribute('disabled');
+    } else {
+      card.classList.remove('revealed');
+      if (settings.oneTimeReveal && game?.revealedOnce && card.dataset.locked !== 'true') {
+        card.dataset.locked = 'true';
+        card.classList.add('locked');
+        const coverText = card.querySelector('.cover span');
+        if (coverText) coverText.textContent = 'Locked — passing on…';
+        autoPassTimer = setTimeout(() => actions.next(), 450);
+      }
+    }
   }
 
   app.addEventListener('pointerdown', e => { if (e.target.closest('.reveal')) setRevealed(true); });
   ['pointerup', 'pointercancel'].forEach(type => window.addEventListener(type, () => setRevealed(false)));
   app.addEventListener('contextmenu', e => { if (e.target.closest('.reveal')) e.preventDefault(); });
   app.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && settingsOpen) { settingsOpen = false; refreshSetup(); return; }
     if (e.target.closest('.reveal') && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); setRevealed(true); }
   });
   app.addEventListener('keyup', e => {
@@ -326,6 +450,11 @@
   /* ---------- Actions ---------- */
 
   const actions = {
+    'open-settings'() { settingsOpen = true; refreshSetup(); },
+    'close-settings'() { settingsOpen = false; refreshSetup(); },
+    'toggle-dark'() { settings.darkMode = !settings.darkMode; applyTheme(); persist(); refreshSetup('[data-action="toggle-dark"]'); },
+    'turn-time'(el) { settings.turnTime = Number(el.dataset.secs); persist(); refreshSetup(`[data-action="turn-time"][data-secs="${el.dataset.secs}"]`); },
+    'toggle-onetime'() { settings.oneTimeReveal = !settings.oneTimeReveal; persist(); refreshSetup('[data-action="toggle-onetime"]'); },
     step(el) {
       const { key, dir } = el.dataset;
       const range = key === 'impostors' ? [1, maxImpostors(settings.players)] : LIMITS[key];
@@ -347,6 +476,7 @@
       game.index += 1;
       game.index < settings.players ? passScreen() : starterScreen();
     },
+    'next-turn'() { advanceTurn(); tick(); },
     'add-minute'() { game.endAt += 60000; game.total += 60; game.buzzed = false; tick(); },
     reveal: resultScreen,
     again() { newGame(); passScreen(); },
