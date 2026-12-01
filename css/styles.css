@@ -488,13 +488,15 @@ h2 {
 }
 
 .reveal.is-crew {
-  background: var(--mint);
-  color: var(--ink);
+  background: #1d2633;
+  color: #a8d5c2;
+  border: 1.5px solid rgba(168, 213, 194, 0.2);
 }
 
 .reveal.is-impostor {
-  background: var(--red);
-  color: #fff;
+  background: #231e2c;
+  color: #df9aa4;
+  border: 1.5px solid rgba(223, 154, 164, 0.22);
 }
 
 .face {
