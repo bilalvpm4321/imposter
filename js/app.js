@@ -122,8 +122,8 @@
     ).join('');
 
     return `
-      <div class="modal-backdrop" data-action="close-settings">
-        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" onclick="event.stopPropagation()">
+      <div class="modal-backdrop" data-action="close-backdrop">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div class="modal-head">
             <h2 id="settings-title">Settings</h2>
             <button class="modal-close" data-action="close-settings" aria-label="Close settings">✕</button>
@@ -468,7 +468,7 @@
   ['pointerup', 'pointercancel'].forEach(type => window.addEventListener(type, () => setRevealed(false)));
   app.addEventListener('contextmenu', e => { if (e.target.closest('.reveal')) e.preventDefault(); });
   app.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && settingsOpen) { settingsOpen = false; refreshSetup(); return; }
+    if (e.key === 'Escape' && settingsOpen) { actions['close-settings'](); return; }
     if (e.target.closest('.reveal') && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); setRevealed(true); }
   });
   app.addEventListener('keyup', e => {
@@ -479,11 +479,36 @@
   /* ---------- Actions ---------- */
 
   const actions = {
-    'open-settings'() { settingsOpen = true; refreshSetup(); },
-    'close-settings'() { settingsOpen = false; refreshSetup(); },
-    'toggle-dark'() { settings.darkMode = !settings.darkMode; applyTheme(); persist(); refreshSetup('[data-action="toggle-dark"]'); },
-    'turn-time'(el) { settings.turnTime = Number(el.dataset.secs); persist(); refreshSetup(`[data-action="turn-time"][data-secs="${el.dataset.secs}"]`); },
-    'toggle-onetime'() { settings.oneTimeReveal = !settings.oneTimeReveal; persist(); refreshSetup('[data-action="toggle-onetime"]'); },
+    'open-settings'() {
+      if (settingsOpen) return;
+      settingsOpen = true;
+      app.insertAdjacentHTML('beforeend', renderSettingsModal());
+    },
+    'close-settings'() {
+      settingsOpen = false;
+      app.querySelector('.modal-backdrop')?.remove();
+    },
+    'close-backdrop'(el, e) {
+      if (e.target === el) actions['close-settings']();
+    },
+    'toggle-dark'(el) {
+      settings.darkMode = !settings.darkMode;
+      applyTheme();
+      persist();
+      el.setAttribute('aria-checked', String(settings.darkMode));
+    },
+    'turn-time'(el) {
+      settings.turnTime = Number(el.dataset.secs);
+      persist();
+      app.querySelectorAll('.pills .pill').forEach(pill => {
+        pill.setAttribute('aria-pressed', String(Number(pill.dataset.secs) === settings.turnTime));
+      });
+    },
+    'toggle-onetime'(el) {
+      settings.oneTimeReveal = !settings.oneTimeReveal;
+      persist();
+      el.setAttribute('aria-checked', String(settings.oneTimeReveal));
+    },
     step(el) {
       const { key, dir } = el.dataset;
       const range = key === 'impostors' ? [1, maxImpostors(settings.players)] : LIMITS[key];
@@ -517,7 +542,7 @@
 
   app.addEventListener('click', e => {
     const el = e.target.closest('[data-action]');
-    if (el && !el.disabled) actions[el.dataset.action]?.(el);
+    if (el && !el.disabled) actions[el.dataset.action]?.(el, e);
   });
 
   app.addEventListener('input', e => {

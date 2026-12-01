@@ -740,6 +740,15 @@ h2 {
   box-shadow: 0 24px 60px rgba(5, 8, 40, 0.45);
   max-height: 90dvh;
   overflow-y: auto;
+  animation: modal-up 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+@keyframes modal-up {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
 }
 
 .modal-head {
