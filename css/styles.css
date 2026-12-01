@@ -171,6 +171,16 @@ h2 {
   font-size: 17px;
 }
 
+.back-link {
+  color: #dfe2ff;
+  font-size: 15px;
+  padding-left: 0;
+}
+
+.names-title {
+  margin-top: 8px;
+}
+
 /* ---------- Buttons ---------- */
 
 .btn {

@@ -66,6 +66,7 @@
   let game = null;
   let timerId = null;
   let settingsOpen = false;
+  let onNamesScreen = false;
   let autoPassTimer = null;
 
   function newGame() {
@@ -147,16 +148,10 @@
   }
 
   function setupScreen() {
+    onNamesScreen = false;
     clearInterval(timerId);
     clearTimeout(autoPassTimer);
     settings.impostors = Math.min(settings.impostors, maxImpostors(settings.players));
-
-    const nameInputs = Array.from({ length: settings.players }, (_, i) =>
-      `<div class="name-row">
-        <label class="name-label" for="name-${i}">Player ${i + 1}</label>
-        <input id="name-${i}" data-name="${i}" maxlength="20" placeholder="Enter name" value="${esc(settings.names[i] || '')}" aria-label="Name of player ${i + 1}">
-      </div>`
-    ).join('');
 
     const chips = allCategories.map(cat =>
       `<button class="chip" data-action="cat" data-cat="${esc(cat)}" aria-pressed="${settings.cats.includes(cat)}">${esc(cat)}</button>`
@@ -181,10 +176,6 @@
           <div><strong>Category hint for impostor</strong><small>Impostor sees the category, not the word</small></div>
           <button class="switch" role="switch" data-action="hint" aria-checked="${settings.hint}" aria-label="Category hint for impostor"></button>
         </div>
-        <div class="names-section">
-          <div class="cats-head" style="padding-top:20px"><h2>Player Names</h2></div>
-          <div class="name-list">${nameInputs}</div>
-        </div>
         <div class="cats-head"><h2>Categories</h2><small>${wordCount()} words in play</small></div>
         <div class="chips">${chips}</div>
         <div class="chip-tools">
@@ -193,17 +184,55 @@
         </div>
       </div>
       <footer class="dock">
-        <button class="btn primary" data-action="start" ${settings.cats.length ? '' : 'disabled'}>Start game</button>
+        <button class="btn primary" data-action="enter-names" ${settings.cats.length ? '' : 'disabled'}>Enter names</button>
         ${settings.cats.length ? '' : '<small>Pick at least one category</small>'}
       </footer>
       ${renderSettingsModal()}
     `, 'setup');
   }
 
-  /** Re-render setup while keeping scroll position and focus. */
+  function namesScreen() {
+    onNamesScreen = true;
+    const nameInputs = Array.from({ length: settings.players }, (_, i) =>
+      `<div class="name-row">
+        <label class="name-label" for="name-${i}">Player ${i + 1}</label>
+        <input id="name-${i}" data-name="${i}" maxlength="20" placeholder="Enter name" value="${esc(settings.names[i] || '')}" aria-label="Name of player ${i + 1}">
+      </div>`
+    ).join('');
+
+    render(`
+      <header class="hero">
+        <div class="hero-top">
+          <button class="link back-link" data-action="quit">← Back to options</button>
+          <button class="settings-btn" data-action="open-settings" aria-label="Open settings">
+            ${gearIcon}
+            <span>Settings</span>
+          </button>
+        </div>
+        <h1 class="names-title">Players</h1>
+        <p>Enter names for all ${settings.players} players, or leave blank for defaults.</p>
+      </header>
+      <div class="sheet">
+        <div class="names-section">
+          <div class="cats-head" style="padding-top:16px">
+            <h2>Player Names</h2>
+            <button class="link" data-action="clear-names" style="color:var(--accent)">Clear</button>
+          </div>
+          <div class="name-list">${nameInputs}</div>
+        </div>
+      </div>
+      <footer class="dock">
+        <button class="btn primary" data-action="start">Start game</button>
+      </footer>
+      ${renderSettingsModal()}
+    `, 'setup');
+    app.querySelector('#name-0')?.focus();
+  }
+
+  /** Re-render setup/names screen while keeping scroll position and focus. */
   function refreshSetup(focusSelector) {
     const y = window.scrollY;
-    setupScreen();
+    onNamesScreen ? namesScreen() : setupScreen();
     window.scrollTo(0, y);
     if (focusSelector) app.querySelector(focusSelector)?.focus({ preventScroll: true });
   }
@@ -471,6 +500,8 @@
     },
     'cats-all'() { settings.cats = [...allCategories]; persist(); refreshSetup(); },
     'cats-none'() { settings.cats = []; persist(); refreshSetup(); },
+    'enter-names': namesScreen,
+    'clear-names'() { settings.names = []; persist(); namesScreen(); },
     start() { newGame(); passScreen(); },
     next() {
       game.index += 1;
